@@ -433,13 +433,17 @@ pub fn merge_imports_statement(imports: &[String]) -> Vec<String> {
                         .filter(|s| !s.is_empty())
                         .collect();
 
-                    let target_map = if is_type_import {
-                        &mut type_import_map
-                    } else {
-                        &mut import_map
-                    };
-                    let entry = target_map.entry(module_path.clone()).or_default();
                     for name in names {
+                        let (target_map, name) = if !is_type_import {
+                            if let Some(name) = name.strip_prefix("type ") {
+                                (&mut type_import_map, name.trim().to_string())
+                            } else {
+                                (&mut import_map, name)
+                            }
+                        } else {
+                            (&mut type_import_map, name)
+                        };
+                        let entry = target_map.entry(module_path.clone()).or_default();
                         if !entry.contains(&name) {
                             entry.push(name);
                         }
@@ -473,34 +477,10 @@ pub fn merge_imports_statement(imports: &[String]) -> Vec<String> {
 
     // Process named imports
     for (module_path, regular_names) in &import_map {
-        let type_names = type_import_map.get(module_path);
-
-        // Build list of (name, is_type) pairs so that type-only specifiers
-        // retain their inline `type` keyword after merging.
-        let mut entries: Vec<(String, bool)> =
-            regular_names.iter().map(|n| (n.clone(), false)).collect();
-
-        if let Some(type_names) = type_names {
-            for type_name in type_names {
-                if !regular_names.contains(type_name) {
-                    entries.push((type_name.clone(), true));
-                }
-            }
-        }
-
-        if !entries.is_empty() {
-            entries.sort_by(|a, b| a.0.cmp(&b.0));
-            let import_names = entries
-                .iter()
-                .map(|(name, is_type)| {
-                    if *is_type {
-                        format!("type {name}")
-                    } else {
-                        name.clone()
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
+        if !regular_names.is_empty() {
+            let mut names = regular_names.clone();
+            names.sort();
+            let import_names = names.join(", ");
             merged.push(format!(
                 "import {{ {import_names} }} from \"{module_path}\";"
             ));
@@ -509,8 +489,13 @@ pub fn merge_imports_statement(imports: &[String]) -> Vec<String> {
 
     // Add remaining type-only named imports
     for (module_path, type_names) in &type_import_map {
-        if !import_map.contains_key(module_path) && !type_names.is_empty() {
-            let mut names = type_names.clone();
+        let regular_names = import_map.get(module_path);
+        let mut names: Vec<String> = type_names
+            .iter()
+            .filter(|name| !regular_names.is_some_and(|regular| regular.contains(name)))
+            .cloned()
+            .collect();
+        if !names.is_empty() {
             names.sort();
             let import_names = names.join(", ");
             merged.push(format!(
